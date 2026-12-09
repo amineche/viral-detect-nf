@@ -3,3 +3,4 @@ results/
 .nextflow/
 .nextflow.log*
 data/
+test_data/
