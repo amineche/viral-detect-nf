@@ -1,0 +1,17 @@
+title: "viral-detect-nf"
+subtitle: "Read QC and host read removal"
+report_comment: >
+  Steps, in order: (1) fastp trims and filters the raw reads;
+  (2) the reads kept by fastp are aligned to the host genome with bowtie2,
+  and pairs with at least one mate aligned to the host are removed.
+
+module_order:
+  - fastp:
+      name: "1. Read QC (fastp)"
+      info: "Trimming and filtering of the raw paired-end reads."
+  - bowtie2:
+      name: "2. Host read removal (bowtie2)"
+      info: "Alignment of the fastp-filtered reads to the host genome. The alignment rate is the fraction of host reads; aligned pairs are removed from the output."
+
+output_fn_name: "multiqc_report.html"
+data_dir_name: "multiqc_data"

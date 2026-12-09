@@ -2,18 +2,32 @@
 
 A Nextflow (DSL2) pipeline for detecting viruses in NGS reads. Each step runs in its own Docker container.
 
-The current version performs read quality control. Viral detection steps will be added next (see [Roadmap](#roadmap)).
+The current version performs read quality control and host read removal. Viral detection steps will be added next (see [Roadmap](#roadmap)).
 
 ## Current workflow
 
 ```
-paired-end FASTQ ──> fastp (one task per sample) ──> MultiQC (one task, all samples)
+paired-end FASTQ ──> fastp ──> bowtie2 + samtools: host read removal ──> host-free FASTQ
+                                ▲                  │
+host FASTA ──> bowtie2-build ───┘ (index reused)   │
+                                                   ▼
+             fastp JSON reports + bowtie2 logs + tool versions ──> MultiQC (one task, all samples)
 ```
 
 | Step | Tool | Container |
 |------|------|-----------|
 | Read trimming and filtering | fastp 1.4.0 | `quay.io/biocontainers/fastp:1.4.0--h43da1c4_0` |
 | Aggregated QC report | MultiQC 1.35 | `quay.io/biocontainers/multiqc:1.35--pyhdfd78af_2` |
+| Host index | bowtie2 2.5.5 | `community.wave.seqera.io/library/bowtie2:2.5.5--66ecf4f1d79aa8d8` |
+| Host read removal | bowtie2 2.5.5, samtools 1.25 | `community.wave.seqera.io/library/bowtie2_samtools:f1b94ac6724d2844` |
+
+### Host read removal
+
+Reads are aligned to the host genome with bowtie2 (default settings), then `samtools fastq -f 13` keeps only pairs in which **both** mates are unmapped. A pair is removed as soon as one mate aligns to the host, which limits the amount of host (e.g. human) sequence passed downstream. CZ ID uses the same rule. The host index is built from `--host_fasta` by the pipeline; the prefix is the FASTA file name without extensions. The bowtie2 alignment summary of each sample is saved as `<sample>.bowtie2_host.log` and included in the MultiQC report (overall alignment rate to the host).
+
+### MultiQC report
+
+`assets/multiqc_config.yaml` adds a short description of the steps at the top of the report, and names and orders the sections in pipeline order (1. fastp, 2. host read removal). Tools that MultiQC cannot detect from their output files (bowtie2, samtools) report their versions through a `<sample>_mqc_versions.yml` file, read at run time from the container, so the "Software Versions" section lists every tool.
 
 ### fastp settings
 
@@ -45,27 +59,29 @@ nextflow run main.nf -profile local,test
 On your own data:
 
 ```bash
-nextflow run main.nf -profile local --reads 'my_data/*_R{1,2}.fastq.gz'
+nextflow run main.nf -profile local --reads 'my_data/*_R{1,2}.fastq.gz' --host_fasta 'host/genome.fa.gz'
 ```
 
-A profile is required. No container engine is enabled outside profiles, so a run without `-profile` fails with `fastp: command not found` (exit status 127). `--reads` is also required: without it (and without `-profile test`), the run stops with `Parameter 'reads' is required but no value was provided`.
+A profile is required. No container engine is enabled outside profiles, so a run without `-profile` fails with `fastp: command not found` (exit status 127). `--reads` and `--host_fasta` are also required: without them (and without `-profile test`), the run stops with `Parameter '...' is required but no value was provided`.
 
 | Profile | Use |
 |---------|-----|
 | `local` | Run on the current machine (laptop or a single EC2 instance) with Docker |
-| `test` | Set `--reads` to the test data in `test_data/`. Combine it with an execution profile: `-profile local,test` |
+| `test` | Set `--reads` and `--host_fasta` to the test data in `test_data/`. Combine it with an execution profile: `-profile local,test` |
 
 | Option | Default | Description |
 |--------|---------|-------------|
 | `-profile` | | Execution profile(s), comma-separated (see above) |
 | `--reads` | none (required) | Glob pattern for paired-end FASTQ files |
+| `--host_fasta` | none (required) | Host genome FASTA (plain or gzipped), indexed with bowtie2-build |
+| `--multiqc_config` | `assets/multiqc_config.yaml` | MultiQC configuration (section names and order, report comment) |
 | `-o` | `results` | Output directory (Nextflow option, single dash) |
 | `-resume` | | Reuse cached results from a previous run |
 
 Example:
 
 ```bash
-nextflow run main.nf -profile local --reads 'my_data/*_R{1,2}.fastq.gz' -o my_results -resume
+nextflow run main.nf -profile local --reads 'my_data/*_R{1,2}.fastq.gz' --host_fasta 'host/genome.fa.gz' -o my_results -resume
 ```
 
 Quote the glob pattern so that the shell does not expand it.
@@ -76,12 +92,16 @@ With the `local` profile, containers run with the host user ID (`docker.runOptio
 
 ```
 results/
-├── cleaned_fq/          # filtered reads: <sample>_filtered_R{1,2}.fastq.gz
-└── reports/             # fastp reports: <sample>_qc_report.{html,json}
-    └── multiqc/         # multiqc_report.html, multiqc_data/
+├── cleaned_fq/              # fastp reads: <sample>_filtered_R{1,2}.fastq.gz (symlinks to work/)
+├── host_removed_fq/         # host-free reads: <sample>_host_removed_R{1,2}.fastq.gz
+└── reports/
+    ├── <sample>_qc_report.{html,json}    # fastp reports
+    ├── <sample>.bowtie2_host.log         # bowtie2 alignment summary (host)
+    ├── multiqc_report.html               # fastp + bowtie2, all samples
+    └── multiqc_data/
 ```
 
-Outputs are published with workflow outputs (`publish:` and `output {}`) in `copy` mode.
+Outputs are published with workflow outputs (`publish:` and `output {}`). Everything is copied, except the intermediate fastp reads in `cleaned_fq/`, which are published as symlinks to `work/` to save disk space. These links break if `work/` is deleted.
 
 ## Test data
 
@@ -94,12 +114,16 @@ Download them into `test_data/`, which the `test` profile reads from:
     wget $B/sample1_R1.fastq.gz $B/sample1_R2.fastq.gz \
          $B/sample2_R1.fastq.gz $B/sample2_R2.fastq.gz
 
+The test host genome is human chromosome 22 (GRCh38, UCSC hg38), as in the nf-core/viralrecon test configuration. The origin of the test reads is not documented, so a human host is assumed:
+
+    wget https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes/chr22.fa.gz
+
 These datasets are only meant to check that the workflow runs end to end. They are not suitable for evaluating detection performance.
 
 ## Roadmap
 
 - [x] Read QC with fastp and MultiQC
-- [ ] Host read removal
+- [x] Host read removal (bowtie2 + samtools)
 - [ ] Taxonomic classification with Kraken2
 - [ ] Mapping to viral genomes with minimap2
 - [ ] Custom Docker image for one step

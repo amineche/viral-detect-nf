@@ -1,14 +1,14 @@
 process multiQC {
     container 'quay.io/biocontainers/multiqc:1.35--pyhdfd78af_2'
     input:
-    path json_reports
+    path qc_files
+    path config_yaml
 
     output:
-    path "multiqc_report.html", emit:  html_multiqc_report
-    path "multiqc_data", emit:  multiqc_data
+    path "multiqc_*"
 
     script:
     """
-    multiqc .
+    multiqc  --config ${config_yaml} ${qc_files}
     """
 }

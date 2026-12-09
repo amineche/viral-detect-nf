@@ -2,9 +2,13 @@
 
 include { fastpQC } from './modules/fastp.nf'
 include { multiQC } from './modules/multiqc.nf'
+include { bowtie2Build } from './modules/bowtie2_build.nf'
+include { bowtie2Align } from './modules/bowtie2_align.nf'
 
 params {
     reads: String
+    host_fasta: Path
+    multiqc_config: Path 
 }
 
 workflow {
@@ -13,22 +17,29 @@ workflow {
     fastq_ch = channel.fromFilePairs(params.reads)
         .view()
     fastpQC(fastq_ch)
-    json_ch = fastpQC.out.json_report
+    filtered_fastq_ch = fastpQC.out.outfiles
+    bowtie2Build(params.host_fasta)
+    bowtie2Align(filtered_fastq_ch, bowtie2Build.out.index)
+    qc_files_ch = fastpQC.out.json_report
+        .mix(bowtie2Align.out.log)
+        .mix(bowtie2Align.out.versions)
         .collect()
-        .view()
-    multiQC(json_ch)
+    multiQC(qc_files_ch, params.multiqc_config)
 
     publish:
-    fq_filtered_outputs = fastpQC.out.outfiles
+    fq_cleaned = fastpQC.out.outfiles
     html_report = fastpQC.out.html_report
     json_report = fastpQC.out.json_report
-    html_multiqc = multiQC.out.html_multiqc_report
-    multiqc_data = multiQC.out.multiqc_data
+    bw2_host_log = bowtie2Align.out.log
+    multiqc_files = multiQC.out
+    fq_host_removed = bowtie2Align.out.outfiles
+
 }
 
 output {
-    fq_filtered_outputs {
+    fq_cleaned {
         path "cleaned_fq"
+        mode "symlink"
     }
     html_report {
         path "reports"
@@ -36,10 +47,13 @@ output {
     json_report {
         path "reports"
     }
-    html_multiqc {
-        path "reports/multiqc"
+    bw2_host_log {
+        path "reports"
     }
-    multiqc_data {
-        path "reports/multiqc"
+    multiqc_files {
+        path "reports"
+    }
+    fq_host_removed {
+        path "host_removed_fq"
     }
 }
