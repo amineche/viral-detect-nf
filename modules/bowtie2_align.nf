@@ -10,7 +10,7 @@ process bowtie2Align {
     output:
     tuple val(sample_id), path("${sample_id}_host_removed_R{1,2}.fastq.gz"), emit: outfiles
     path("${sample_id}.bowtie2_host.log"), emit: log
-    path("${sample_id}_mqc_versions.yml"), emit: versions
+    path("${sample_id}_align_mqc_versions.yml"), emit: versions
 
     script:
     """
@@ -26,7 +26,7 @@ process bowtie2Align {
                 -2 ${sample_id}_host_removed_R2.fastq.gz \
                 -0 /dev/null \
                 -s /dev/null -
-    cat <<-END_VERSIONS > ${sample_id}_mqc_versions.yml
+    cat <<-END_VERSIONS > ${sample_id}_align_mqc_versions.yml
     2. Host read removal (bowtie2):
         bowtie2: "\$(bowtie2 --version | head -n 1 | sed 's/.*version //')"
         samtools: "\$(samtools --version | head -n 1 | sed 's/samtools //')"

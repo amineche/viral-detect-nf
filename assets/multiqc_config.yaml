@@ -1,9 +1,11 @@
 title: "viral-detect-nf"
-subtitle: "Read QC and host read removal"
+subtitle: "Read QC, host read removal and taxonomic screening"
 report_comment: >
   Steps, in order: (1) fastp trims and filters the raw reads;
   (2) the reads kept by fastp are aligned to the host genome with bowtie2,
-  and pairs with at least one mate aligned to the host are removed.
+  and pairs with at least one mate aligned to the host are removed;
+  (3) the host-free reads are classified with kraken2 against a broad database
+  (taxonomic screening; candidate viruses still need confirmation by mapping).
 
 module_order:
   - fastp:
@@ -12,6 +14,9 @@ module_order:
   - bowtie2:
       name: "2. Host read removal (bowtie2)"
       info: "Alignment of the fastp-filtered reads to the host genome. The alignment rate is the fraction of host reads; aligned pairs are removed from the output."
+  - kraken:
+      name: "3. Taxonomic screening (kraken2)"
+      info: "k-mer classification of the host-free read pairs against a broad kraken2 database. This is a screening step: low read counts for a taxon can be k-mer false positives and must be confirmed by mapping."
 
 output_fn_name: "multiqc_report.html"
 data_dir_name: "multiqc_data"
