@@ -9,7 +9,8 @@ The current version performs read quality control and host read removal. Viral d
 ```
 paired-end FASTQ ──> fastp ──> bowtie2 + samtools: host read removal ──> host-free FASTQ
                                 ▲                  │
-host FASTA ──> bowtie2-build ───┘ (index reused)   │
+host FASTA ──> bowtie2-build ───┤ (index reused)   │
+or existing bowtie2 index ──────┘                  │
                                                    ▼
              fastp JSON reports + bowtie2 logs + tool versions ──> MultiQC (one task, all samples)
 ```
@@ -23,7 +24,7 @@ host FASTA ──> bowtie2-build ───┘ (index reused)   │
 
 ### Host read removal
 
-Reads are aligned to the host genome with bowtie2 (default settings), then `samtools fastq -f 13` keeps only pairs in which **both** mates are unmapped. A pair is removed as soon as one mate aligns to the host, which limits the amount of host (e.g. human) sequence passed downstream. CZ ID uses the same rule. The host index is built from `--host_fasta` by the pipeline; the prefix is the FASTA file name without extensions. The bowtie2 alignment summary of each sample is saved as `<sample>.bowtie2_host.log` and included in the MultiQC report (overall alignment rate to the host).
+Reads are aligned to the host genome with bowtie2 (default settings), then `samtools fastq -f 13` keeps only pairs in which **both** mates are unmapped. A pair is removed as soon as one mate aligns to the host, which limits the amount of host (e.g. human) sequence passed downstream. CZ ID uses the same rule. The host index is either built from `--host_fasta` by the pipeline (in a `bw2_index/` folder; the prefix is the FASTA file name without extensions), or taken ready-made from `--host_index`, a folder containing the six `.bt2` files. If both are given, `--host_index` is used and no index is built. In both cases the index prefix is found at run time from the `*.rev.1.bt2` file, as in nf-core modules, so prefixes containing dots (e.g. `GRCh38.p14`) also work. The bowtie2 alignment summary of each sample is saved as `<sample>.bowtie2_host.log` and included in the MultiQC report (overall alignment rate to the host).
 
 ### MultiQC report
 
@@ -62,7 +63,13 @@ On your own data:
 nextflow run main.nf -profile local --reads 'my_data/*_R{1,2}.fastq.gz' --host_fasta 'host/genome.fa.gz'
 ```
 
-A profile is required. No container engine is enabled outside profiles, so a run without `-profile` fails with `fastp: command not found` (exit status 127). `--reads` and `--host_fasta` are also required: without them (and without `-profile test`), the run stops with `Parameter '...' is required but no value was provided`.
+With a bowtie2 index that is already built (saves the indexing step, which is long for a full genome):
+
+```bash
+nextflow run main.nf -profile local --reads 'my_data/*_R{1,2}.fastq.gz' --host_index 'host/bowtie2_index/'
+```
+
+A profile is required. No container engine is enabled outside profiles, so a run without `-profile` fails with `fastp: command not found` (exit status 127). `--reads` is also required: without it (and without `-profile test`), the run stops with `Parameter 'reads' is required but no value was provided`. A host reference is required too: without `--host_fasta` or `--host_index`, the run stops with `No host reference: provide --host_fasta ... or --host_index ...`.
 
 | Profile | Use |
 |---------|-----|
@@ -73,7 +80,8 @@ A profile is required. No container engine is enabled outside profiles, so a run
 |--------|---------|-------------|
 | `-profile` | | Execution profile(s), comma-separated (see above) |
 | `--reads` | none (required) | Glob pattern for paired-end FASTQ files |
-| `--host_fasta` | none (required) | Host genome FASTA (plain or gzipped), indexed with bowtie2-build |
+| `--host_fasta` | none | Host genome FASTA (plain or gzipped), indexed with bowtie2-build. Required unless `--host_index` is given |
+| `--host_index` | none | Folder with an existing bowtie2 index (`*.bt2` files). Takes precedence over `--host_fasta` |
 | `--multiqc_config` | `assets/multiqc_config.yaml` | MultiQC configuration (section names and order, report comment) |
 | `-o` | `results` | Output directory (Nextflow option, single dash) |
 | `-resume` | | Reuse cached results from a previous run |
@@ -85,6 +93,17 @@ nextflow run main.nf -profile local --reads 'my_data/*_R{1,2}.fastq.gz' --host_f
 ```
 
 Quote the glob pattern so that the shell does not expand it.
+
+### Resources
+
+CPUs are set per process label in `nextflow.config`, following the nf-core naming:
+
+| Label | CPUs | Processes |
+|-------|------|-----------|
+| `process_single` | 1 | MultiQC |
+| `process_medium` | 4 | fastp, bowtie2-build, bowtie2 + samtools |
+
+With the `local` profile, `process.resourceLimits` caps every request at the number of CPUs of the machine running Nextflow (`Runtime.runtime.availableProcessors()`). On a 2-CPU laptop, a `process_medium` task therefore runs with 2 CPUs instead of failing. Without this cap, the local executor rejects a task that asks for more CPUs than the machine has.
 
 With the `local` profile, containers run with the host user ID (`docker.runOptions = '-u $(id -u):$(id -g)'`), so files in `work/` are owned by you, not by `root`.
 

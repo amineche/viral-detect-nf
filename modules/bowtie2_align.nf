@@ -1,9 +1,11 @@
 process bowtie2Align {
     // bowtie2 2.5.5, samtools 1.25
     container 'community.wave.seqera.io/library/bowtie2_samtools:f1b94ac6724d2844'
+    label 'process_medium'
+
     input:
     tuple val(sample_id), path(reads)
-    path(index)
+    path(index_folder)
 
     output:
     tuple val(sample_id), path("${sample_id}_host_removed_R{1,2}.fastq.gz"), emit: outfiles
@@ -12,7 +14,8 @@ process bowtie2Align {
 
     script:
     """
-    bowtie2 -x ${index[0].simpleName} \
+    index=`find -L ./${index_folder} -name "*.rev.1.bt2" | sed "s/\\.rev.1.bt2\$//"`
+    bowtie2 -x \$index \
             -1 ${reads[0]} \
             -2 ${reads[1]} \
             --threads ${task.cpus} \

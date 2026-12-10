@@ -1,5 +1,7 @@
 process fastpQC {
     container 'quay.io/biocontainers/fastp:1.4.0--h43da1c4_0'
+    label 'process_medium'
+    
     input:
     tuple val(sample_id), path(reads)
 

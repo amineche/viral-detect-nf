@@ -7,7 +7,8 @@ include { bowtie2Align } from './modules/bowtie2_align.nf'
 
 params {
     reads: String
-    host_fasta: Path
+    host_fasta: Path?
+    host_index: Path?
     multiqc_config: Path 
 }
 
@@ -18,8 +19,15 @@ workflow {
         .view()
     fastpQC(fastq_ch)
     filtered_fastq_ch = fastpQC.out.outfiles
-    bowtie2Build(params.host_fasta)
-    bowtie2Align(filtered_fastq_ch, bowtie2Build.out.index)
+    if ( params.host_index ) {
+        index_folder_ch = channel.value(params.host_index)
+    } else if ( params.host_fasta ) {
+        bowtie2Build(params.host_fasta)
+        index_folder_ch = bowtie2Build.out.index_folder
+    } else {
+        error "No host reference: provide --host_fasta (FASTA, index built by the pipeline) or --host_index (folder with an existing bowtie2 index)."
+    }
+    bowtie2Align(filtered_fastq_ch, index_folder_ch)
     qc_files_ch = fastpQC.out.json_report
         .mix(bowtie2Align.out.log)
         .mix(bowtie2Align.out.versions)
